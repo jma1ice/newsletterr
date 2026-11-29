@@ -16,14 +16,14 @@
                                     <button id="time_range_three_q" type="button" class="nl-btn nl-btn--primary">270</button>
                                     <button id="time_range_year" type="button" class="nl-btn nl-btn--primary">365</button>
                                 </div>
-                                <button type="submit" class="nl-btn nl-btn--primary"{% if not service_flags.tautulli %} disabled title="Configure Tautulli in settings"{% endif %}>Get Stats\Users</button>
+                                <button type="submit" class="nl-btn nl-btn--primary"{% if not (service_flags.tautulli or service_flags.jellyfin) %} disabled title="Configure Tautulli in settings"{% endif %}>Get Stats\Users</button>
                             </form>
                         </div>
 
                         <div class="builder-card rail-card">
                             <h3 class="rail-heading">get</h3>
                             <button id="getAllBtn" class="nl-btn nl-btn--primary"
-                                    {%- if not (service_flags.tautulli or service_flags.conjurr or service_flags.droppedneedle or service_flags.calendar or service_flags.ombi or service_flags.seerr) %} disabled title="Configure a service in settings"{% endif %}>Get All</button>
+                                    {%- if not (service_flags.tautulli or service_flags.jellyfin or service_flags.conjurr or service_flags.droppedneedle or service_flags.calendar or service_flags.ombi or service_flags.seerr) %} disabled title="Configure a service in settings"{% endif %}>Get All</button>
                             <p class="rail-note">Runs every configured pull below (and Get Stats\Users) in sequence. Disabled services are skipped.</p>
 
                             <button id="pullRecsBtn" class="nl-btn nl-btn--ghost"

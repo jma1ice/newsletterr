@@ -116,6 +116,12 @@ def refresh_daily_cache():
         return
     try:
         _s = get_settings(decrypt_secrets=False)
+        # The warm-up below only speaks Tautulli. On Emby/Jellyfin it just
+        # logged a connection error per command, and sends pull fresh media
+        # data at send time anyway.
+        if (_s.get("media_server_type") or "plex") in ("emby", "jellyfin", "none"):
+            logger.info("Daily cache warm-up skipped: not a Plex/Tautulli setup")
+            return
         row = (_s.get("server_name"), _s.get("tautulli_url"), _s.get("tautulli_api"), _s.get("stats_type"), _s.get("recently_added_mode"), _s.get("recently_added_sort")) if "id" in _s else None
 
         if not row or not row[0]:

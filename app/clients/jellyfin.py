@@ -215,7 +215,10 @@ def _normalize_jellyfin_item(item, library_name, server_id, jellyfin_web_url, je
         'art': f"/Items/{item_id}/Images/Backdrop" if item.get('BackdropImageTags') else '',
         'summary': item.get('Overview', '') or '',
         'added_at': _iso_to_epoch(item.get('DateCreated', '')),
-        'updated_at': '',
+        # The "added N days ago" label reads updated_at (the Plex field). Left
+        # blank it fell back to the release date, so a 1972 film read as added
+        # fifty years ago.
+        'updated_at': _iso_to_epoch(item.get('DateCreated', '')),
         'originally_available_at': (item.get('PremiereDate') or '')[:10],
         'content_rating': item.get('OfficialRating', '') or '',
         'duration': str(duration_ms) if duration_ms else '',
@@ -265,6 +268,7 @@ def fetch_jellyfin_latest_for_library(section_id, limit=10, days=None, server_id
         )
         response.raise_for_status()
         items = response.json() or []
+        _apply_newest_episode_dates(items, url, user_id, section_id, api_key)
     except Exception as e:
         logger.exception(f"Error fetching Jellyfin latest items for library {section_id}: {e}")
         mark_jellyfin_failed()
@@ -278,6 +282,46 @@ def fetch_jellyfin_latest_for_library(section_id, limit=10, days=None, server_id
         cutoff = int((datetime.now() - timedelta(days=int(days))).timestamp())
         normalized = [item for item in normalized if int(item.get('added_at') or 0) >= cutoff]
     return normalized
+
+def _apply_newest_episode_dates(items, url, user_id, section_id, api_key):
+    """Items/Latest groups episodes under their Series and reports the
+    Series' own DateCreated. A show added months ago that just got new
+    episodes then looks old and the days filter drops it. Swap in the newest
+    episode's DateCreated for each Series. Best effort: on any failure the
+    items keep the dates they came with."""
+    if not any(i.get('Type') == 'Series' for i in items):
+        return
+    try:
+        resp = safe_get(
+            f"{url}/Users/{user_id}/Items",
+            params={
+                'ParentId': section_id,
+                'Recursive': 'true',
+                'IncludeItemTypes': 'Episode',
+                'SortBy': 'DateCreated',
+                'SortOrder': 'Descending',
+                'Fields': 'DateCreated,SeriesId',
+                'Limit': 2000,
+                'EnableImages': 'false',
+                'EnableUserData': 'false',
+            },
+            headers=get_jellyfin_headers(api_key),
+            timeout=30,
+        )
+        resp.raise_for_status()
+        newest = {}
+        for ep in (resp.json() or {}).get('Items', []):
+            sid = ep.get('SeriesId')
+            created = ep.get('DateCreated') or ''
+            if sid and created > newest.get(sid, ''):
+                newest[sid] = created
+        for item in items:
+            created = newest.get(item.get('Id'))
+            if item.get('Type') == 'Series' and created and created > (item.get('DateCreated') or ''):
+                item['DateCreated'] = created
+    except Exception as e:
+        logger.warning(f"Could not resolve newest episode dates for library {section_id}: {e}")
+
 
 def fetch_recently_added_using_jellyfin(items_count=10, recently_added_mode="items", recently_added_sort="date"):
     """Jellyfin recently added in the exact recent_data shape the Plex path

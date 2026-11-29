@@ -139,6 +139,59 @@ def test_normalize_jellyfin_item_matches_plex_shape():
     assert n['plex_url'] == 'http://localhost:8096/web/index.html#!/details?id=abc&serverId=srv1'
     assert n['rating'] == '7.8'
 
+def test_normalize_jellyfin_item_sets_updated_at_from_date_created():
+    # the "added N days ago" label reads updated_at; blank fell back to the
+    # release date
+    from app.clients.jellyfin import _normalize_jellyfin_item
+    n = _normalize_jellyfin_item(
+        {'Id': 'x', 'Name': 'Old Film', 'Type': 'Movie', 'DateCreated': '1970-01-01T01:00:00Z', 'PremiereDate': '1972-03-22T00:00:00Z'},
+        'Movies', None, '', '')
+    assert n['updated_at'] == '3600'
+
+def test_newest_episode_date_replaces_series_date():
+    from app.clients.jellyfin import _apply_newest_episode_dates
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"Items": [
+                {"SeriesId": "old-show", "DateCreated": "2026-11-25T10:00:00.0000000Z"},
+                {"SeriesId": "old-show", "DateCreated": "2026-05-01T00:00:00.0000000Z"},
+                {"SeriesId": "stale-show", "DateCreated": "2026-05-01T00:00:00.0000000Z"},
+            ]}
+
+    items = [
+        {"Id": "old-show", "Type": "Series", "DateCreated": "2026-04-20T00:00:00.0000000Z"},
+        {"Id": "stale-show", "Type": "Series", "DateCreated": "2026-04-11T00:00:00.0000000Z"},
+        {"Id": "new-show", "Type": "Series", "DateCreated": "2026-11-25T00:00:00.0000000Z"},
+        {"Id": "m", "Type": "Movie", "DateCreated": "2026-01-01T00:00:00.0000000Z"},
+    ]
+    with patch("app.clients.jellyfin.safe_get", return_value=FakeResponse()) as mock_get:
+        _apply_newest_episode_dates(items, "http://x", "u", "lib", "k")
+
+    dates = {i["Id"]: i["DateCreated"] for i in items}
+    assert dates["old-show"] == "2026-11-25T10:00:00.0000000Z"   # new episode wins
+    assert dates["stale-show"] == "2026-05-01T00:00:00.0000000Z"  # still old, filter drops it
+    assert dates["new-show"] == "2026-11-25T00:00:00.0000000Z"    # no episodes listed, unchanged
+    assert dates["m"] == "2026-01-01T00:00:00.0000000Z"            # movies untouched
+    args, kwargs = mock_get.call_args
+    assert kwargs["params"]["IncludeItemTypes"] == "Episode"
+    assert "X-Emby-Token" in kwargs["headers"]
+
+def test_newest_episode_dates_skip_without_series():
+    from app.clients.jellyfin import _apply_newest_episode_dates
+    with patch("app.clients.jellyfin.safe_get") as mock_get:
+        _apply_newest_episode_dates([{"Id": "m", "Type": "Movie"}], "http://x", "u", "lib", "k")
+    mock_get.assert_not_called()
+
+def test_newest_episode_dates_failure_keeps_original():
+    from app.clients.jellyfin import _apply_newest_episode_dates
+    items = [{"Id": "s", "Type": "Series", "DateCreated": "2026-04-20T00:00:00Z"}]
+    with patch("app.clients.jellyfin.safe_get", side_effect=RuntimeError("down")):
+        _apply_newest_episode_dates(items, "http://x", "u", "lib", "k")
+    assert items[0]["DateCreated"] == "2026-04-20T00:00:00Z"
+
 def test_normalize_jellyfin_item_without_images():
     from app.clients.jellyfin import _normalize_jellyfin_item
     n = _normalize_jellyfin_item({'Id': 'x', 'Name': 'N', 'Type': 'Series'}, 'Shows', None, '', '')
